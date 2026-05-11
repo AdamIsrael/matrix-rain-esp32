@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "matrix_rain_esp32",
+  "project_id": "901bcb02-9650-41d0-9b5f-87181dec23c4"
+}
