@@ -29,3 +29,6 @@ target/
 .dolt/
 *.db
 .beads-credential-key
+
+# Run-of-flow agent traces (planning history; not source)
+.rof/
