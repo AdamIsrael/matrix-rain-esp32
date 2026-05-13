@@ -1,0 +1,36 @@
+[package]
+edition      = "2024"
+name         = "matrix-rain-esp32"
+rust-version = "1.88"
+version      = "0.1.0"
+
+[[bin]]
+name = "matrix-rain-esp32"
+path = "./src/bin/main.rs"
+
+[dependencies]
+# The chip-agnostic render loop. Brings ratatui + matrix-rain + mousefood +
+# embedded-graphics in as transitive deps so we don't list them here.
+matrix-rain-core = { path = "../matrix-rain-core" }
+
+# esp-hal + ESP32-C6 boot infrastructure.
+esp-hal                = { version = "~1.1.0", features = ["defmt", "esp32c6", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["defmt", "esp32c6"] }
+esp-alloc              = { version = "0.10.0", features = ["defmt"] }
+esp-println            = { version = "0.17.0", features = ["defmt-espflash", "esp32c6"] }
+critical-section       = "1.2.0"
+defmt                  = "1.0.1"
+
+# Display stack — chip-specific because mipidsi's SpiInterface needs
+# concrete esp-hal SPI + GPIO types. embedded-graphics is needed in main.rs
+# only for the LiveDisplay alias in display.rs.
+embedded-hal      = "1.0.0"
+embedded-hal-bus  = "0.3.0"
+mipidsi           = "0.10.0"
+embedded-graphics = "0.8.2"
+# mipidsi::interface::SpiInterface needs a caller-owned &'static mut [u8] for
+# pixel batching; static_cell gives us one without unsafe.
+static_cell       = "2.1.1"
+
+# NOTE: [profile.dev] and [profile.release] live in the workspace-root Cargo.toml.
+# Cargo ignores profile settings in non-root packages and emits a warning.

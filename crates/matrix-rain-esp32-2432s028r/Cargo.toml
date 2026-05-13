@@ -1,0 +1,35 @@
+[package]
+name         = "matrix-rain-esp32-2432s028r"
+edition      = "2024"
+rust-version = "1.88"
+version      = "0.1.0"
+description  = "matrix-rain on the ESP32-2432S028R 'Cheap Yellow Display' (320×240 ILI9341)."
+
+[[bin]]
+name = "matrix-rain-esp32-2432s028r"
+path = "./src/bin/main.rs"
+
+[dependencies]
+# Shared chip-agnostic render loop.
+matrix-rain-core = { path = "../matrix-rain-core" }
+
+# esp-hal + ESP32 (original Xtensa LX6) boot infrastructure.
+esp-hal                = { version = "~1.1.0", features = ["defmt", "esp32", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.5.0", features = ["defmt", "esp32"] }
+esp-alloc              = { version = "0.10.0", features = ["defmt"] }
+esp-println            = { version = "0.17.0", features = ["defmt-espflash", "esp32"] }
+critical-section       = "1.2.0"
+defmt                  = "1.0.1"
+
+# Display stack — chip-specific because mipidsi's SpiInterface needs
+# concrete esp-hal SPI + GPIO types.
+embedded-hal      = "1.0.0"
+embedded-hal-bus  = "0.3.0"
+mipidsi           = "0.10.0"
+embedded-graphics = "0.8.2"
+# mipidsi::interface::SpiInterface needs a caller-owned &'static mut [u8] for
+# pixel batching; static_cell gives us one without unsafe.
+static_cell       = "2.1.1"
+
+# NOTE: [profile.dev] and [profile.release] live in the workspace-root Cargo.toml.
+# Cargo ignores profile settings in non-root packages and emits a warning.

@@ -28,14 +28,23 @@ This document describes how to build an embedded application that runs the `matr
 
 ### 3.0 Resolved Choices
 
-- **MCU**: ESP32-C6 (RISC-V `rv32imac`). Initial pick was ESP32-S3 (Xtensa) but the actual hardware on hand turned out to be a C6 — caught by `espflash`'s chip autodetect at flash time. C6 is RISC-V, so the toolchain still uses the `esp` channel for build-std + rust-src but the target is `riscv32imac-unknown-none-elf` and the linker is `rust-lld` (no GCC wrapper).
-- **Display**: ST7789 240×240 SPI panel. Picked over ILI9341 240×320 for build simplicity and over SSD1306 because mono kills the trail-fade effect (§8).
-- **Display driver crate**: `mipidsi` — the maintained MIPI-DCS driver that covers ST7789 alongside ILI9341 and friends, so swapping panels later only touches `board.rs` / `display.rs`.
+The project ships as a Cargo workspace with a chip-agnostic core library (`matrix-rain-core`) and one binary crate per supported board. Two boards are currently supported; the abstraction layer (`Clock` trait + heap-stats hook + `D: DrawTarget` generic on `run()`) is what lets the same matrix-rain pipeline drive both chip families.
 
-Implications carried into other tasks:
-- `Cargo.toml` features = `["esp32c6"]`; `.cargo/config.toml` target = `riscv32imac-unknown-none-elf`, runner = `espflash flash --monitor --chip esp32c6 --log-format defmt`. Xtensa-specific `-nostartfiles` rustflag dropped — rust-lld rejects it.
-- `build.rs`'s `--error-handling-script` link-arg is gated on `target.starts_with("xtensa-")`; rust-lld does not support it.
-- §3.2's pinout table below was drafted for ILI9341 on plain ESP32-WROOM/WROVER. C6 has its own reserved-pin set (strapping GPIO4/5/8/9/15, USB-JTAG GPIO12/13, UART0 GPIO16/17), and the chosen pin selection lives in `board.rs`.
+| Slot | Choice | Notes |
+|---|---|---|
+| **Board 1** | Waveshare ESP32-C6-LCD-1.47 | C6 (RISC-V `rv32imac`); integrated 1.47" 172×320 ST7789-compatible JD9853 panel; target `riscv32imac-unknown-none-elf`, linked with `rust-lld` (no GCC wrapper); 64 KiB heap. |
+| **Board 2** | ESP32-2432S028R "Cheap Yellow Display" (CYD) | Original ESP32 (Xtensa LX6); 2.8" 320×240 ILI9341 panel; target `xtensa-esp32-none-elf`, linked via `xtensa-esp-elf-gcc`; 96 KiB heap; LCD reset wired to chip EN (so `mipidsi` uses its `SoftReset` DCS path, not a GPIO pulse). |
+| **Display driver crate** | `mipidsi` 0.10 | Covers both panels — `ST7789` model with `ColorInversion::Inverted` for the JD9853, `ILI9341Rgb565` with `Rotation::Deg90` for the CYD's landscape mounting. |
+| **Backend** | `mousefood` 0.5 with `fonts` feature, **framebuffer feature OFF** | Spec §7.3 Option A (direct draw). The framebuffer feature allocates `width × height × sizeof(C)` on the heap (~110 KiB for either panel) which won't fit on either board's reclaimed-DRAM region. |
+| **Toolchain channel** | `esp` (via `espup`) | Includes both Xtensa and RISC-V components plus rust-src for `[unstable] build-std`. |
+
+Implications carried into the per-board crates:
+- `crates/matrix-rain-esp32-c6-lcd-1_47/Cargo.toml` features = `["esp32c6"]`; `.cargo/config.toml` target = `riscv32imac-unknown-none-elf`, runner = `espflash flash --monitor --chip esp32c6 --log-format defmt`. No `-nostartfiles` rustflag — `rust-lld` rejects it.
+- `crates/matrix-rain-esp32-2432s028r/Cargo.toml` features = `["esp32"]`; `.cargo/config.toml` target = `xtensa-esp32-none-elf`, runner = `espflash flash --monitor --chip esp32 --log-format defmt`. **Includes** `rustflags = ["-C", "link-arg=-nostartfiles"]` — `xtensa-esp-elf-gcc` requires it.
+- Each board crate's `build.rs` gates the `--error-handling-script` link-arg on `target.starts_with("xtensa-")`; `rust-lld` doesn't support it.
+- The legacy §3.2 pinout table below was drafted for ILI9341 on plain ESP32-WROOM/WROVER. Both supported boards have their own reserved-pin sets, and the chosen pin selection lives in the corresponding `board.rs`.
+
+Bonus on-board peripherals the CYD ships with (XPT2046 touch, microSD, RGB LED on GPIO4/16/17) are deliberately out of scope here; tracked as a future "CYD-extras" epic.
 
 ### 3.1 Required Components
 | Component | Purpose | Notes |
@@ -94,27 +103,57 @@ All pin assignments live in a single `board.rs` module, so swapping in a differe
 Each layer talks only to the one directly below it. The widget produces terminal cells; `mousefood` turns those cells into pixel draw calls; the display driver turns those into bytes on the SPI bus.
 
 ### 4.2 Crate Layout
-A single binary crate:
+A Cargo workspace with a chip-agnostic core library and one binary crate per supported board:
+
 ```
 matrix-rain-esp32/
-├── Cargo.toml
-├── rust-toolchain.toml
-├── .cargo/config.toml
-├── build.rs
-└── src/
-    ├── main.rs         (startup, peripheral init, render loop entry)
-    ├── board.rs        (pin numbers and peripheral wiring)
-    ├── display.rs      (display driver setup, hands back a drawable surface)
-    └── app.rs          (ratatui Terminal plus widget orchestration)
+├── Cargo.toml                                   # [workspace] + [profile.*]
+├── rust-toolchain.toml                          # `esp` channel, workspace-wide
+├── .clippy.toml                                 # lint config, workspace-wide
+├── crates/
+│   ├── matrix-rain-core/                        # no esp-hal; reused by every board
+│   │   ├── Cargo.toml                           # ratatui + matrix-rain + mousefood + embedded-graphics
+│   │   └── src/
+│   │       ├── lib.rs                           # `pub trait Clock`, `pub type HeapStatsFn`, `pub fn run` re-export
+│   │       └── app.rs                           # the chip-agnostic render loop body
+│   ├── matrix-rain-esp32-c6-lcd-1_47/           # Waveshare C6 + 172×320 ST7789/JD9853
+│   │   ├── Cargo.toml                           # esp-hal/esp-bootloader-esp-idf/esp-println w/ `esp32c6`
+│   │   ├── .cargo/config.toml                   # target=riscv32imac, runner=--chip esp32c6
+│   │   ├── build.rs                             # defmt.x + linkall.x; xtensa-only error-handling-script
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── board.rs                         # Waveshare pinout + 172×320 geometry
+│   │       ├── display.rs                       # ST7789 + ColorInversion::Inverted, GPIO reset
+│   │       └── bin/main.rs                      # EspClock + heap_stats + handoff to core
+│   └── matrix-rain-esp32-2432s028r/             # CYD ESP32 + 320×240 ILI9341
+│       ├── Cargo.toml                           # esp-hal/.../... w/ `esp32`
+│       ├── .cargo/config.toml                   # target=xtensa-esp32, runner=--chip esp32; -nostartfiles
+│       ├── build.rs                             # same as the C6 crate's
+│       └── src/
+│           ├── lib.rs
+│           ├── board.rs                         # CYD pinout + framebuffer-portrait geometry
+│           ├── display.rs                       # ILI9341 + Rotation::Deg90, SoftReset path (no GPIO reset)
+│           └── bin/main.rs                      # EspClock + heap_stats + handoff to core
+├── docs/                                        # 000-initial-spec.md + 001-spec.md (this file)
+├── README.md
+└── .beads/                                      # bd issue tracker (run `bd ready`)
 ```
+
+Each board crate has its own `.cargo/config.toml` (target/runner are per-chip) and its own `build.rs` (the GCC-error-handling-script trampoline is xtensa-gated; the `-nostartfiles` rustflag is only present on the Xtensa crate, since rust-lld rejects it).
+
+Build invocation is `cd crates/<board> && cargo run --release` — cargo finds `.cargo/config.toml` by walking up from the active manifest, so the per-board target only takes effect from inside that crate's directory.
 
 A custom `memory.x` linker script is usually not needed for `esp-hal` targets — `esp-hal` handles linking. Add one only if a specific board requires it.
 
 ### 4.3 Module Responsibilities
-- **`main.rs`**: declares `#![no_std]` and `#![no_main]`, uses the `#[esp_hal::main]` entry attribute (or whatever the chosen `esp-hal` version exports), initializes peripherals, then hands control to `app::run`. Because `app::run` never returns, `main.rs` must not declare a return type that implies it will.
-- **`board.rs`**: holds pin numbers, the SPI clock speed, display dimensions, and font choice in one place.
-- **`display.rs`**: sets up the SPI bus, creates the display driver, runs its initialization, and returns a drawable surface plus its size.
-- **`app.rs`**: builds the `mousefood::EmbeddedBackend`, wraps it in a `ratatui::Terminal`, creates the `MatrixRain` widget, and runs the draw loop.
+**Per-board (`crates/matrix-rain-esp32-<board>/src/`):**
+- **`bin/main.rs`**: declares `#![no_std]`, `#![no_main]`, `#![feature(alloc_error_handler)]`. Provides the chip-side implementations: an `EspClock` wrapping `esp_hal::time::Instant::now().duration_since_epoch().as_micros()` for the `Clock` trait, a `heap_stats()` fn reading `esp_alloc::HEAP.free()` / `.used()`, plus the `#[panic_handler]` and `#[alloc_error_handler]` (both stay in the binary crate per Rust's rules). Initializes `esp_hal`, sizes the heap (board-tuned: 64 KiB on the C6, 96 KiB on the CYD), logs boot diagnostics, then hands the live display to `matrix_rain_core::run(display, EspClock, Some(heap_stats))` — which never returns.
+- **`board.rs`**: pin numbers, SPI clock constants, display geometry. Single source of truth for everything chip-pinout-related.
+- **`display.rs`**: SPI bus + mipidsi Builder + reset pulse (or `SoftReset` if no GPIO reset is wired) + backlight enable. Returns a concrete `mipidsi::Display<...>` instance whose type the board crate aliases as `LiveDisplay`.
+
+**Shared (`crates/matrix-rain-core/src/`):**
+- **`lib.rs`**: defines `pub trait Clock { fn now_us(&self) -> u64; }` and `pub type HeapStatsFn = fn() -> (usize, usize)`. Re-exports `app::run`.
+- **`app.rs`**: `pub fn run<D, C>(display: D, clock: C, heap_stats: Option<HeapStatsFn>) -> !` where `D: DrawTarget<Color = Rgb565> + Dimensions + 'static`, `C: Clock`. Builds the mousefood `EmbeddedBackend`, wraps it in a ratatui `Terminal`, constructs the `MatrixRain` widget + `MatrixRainState`, and drives the render loop with adaptive timing per §7.2. All timing is `u64` microseconds from the supplied clock — no `Duration` types, no chip-specific time imports.
 
 ## 5. Dependencies
 

@@ -1,0 +1,16 @@
+[target.xtensa-esp32-none-elf]
+runner = "espflash flash --monitor --chip esp32 --log-format defmt"
+
+[env]
+DEFMT_LOG = "info"
+
+[build]
+target = "xtensa-esp32-none-elf"
+# The xtensa esp-elf-gcc wrapper expects -nostartfiles; without it, the
+# wrapper links the host C runtime startup, which doesn't exist for the
+# Xtensa target. (RISC-V boards use rust-lld directly and reject this flag,
+# which is why the C6 crate's config.toml omits it.)
+rustflags = ["-C", "link-arg=-nostartfiles"]
+
+[unstable]
+build-std = ["alloc", "core"]

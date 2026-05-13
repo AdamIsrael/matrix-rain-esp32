@@ -773,6 +773,8 @@ dependencies = [
  "rand_core 0.6.4",
  "rand_core 0.9.5",
  "riscv",
+ "sha1",
+ "sha2",
  "strum",
  "ufmt-write",
  "xtensa-lx",
@@ -835,6 +837,7 @@ dependencies = [
  "cfg-if",
  "document-features",
  "esp-metadata-generated",
+ "esp32",
  "esp32c6",
 ]
 
@@ -1367,6 +1370,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "matrix-rain-core"
+version = "0.1.0"
+dependencies = [
+ "defmt 1.0.1",
+ "embedded-graphics",
+ "matrix-rain",
+ "mousefood",
+ "ratatui",
+]
+
+[[package]]
 name = "matrix-rain-esp32"
 version = "0.1.0"
 dependencies = [
@@ -1379,10 +1393,26 @@ dependencies = [
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-println",
- "matrix-rain",
+ "matrix-rain-core",
  "mipidsi",
- "mousefood",
- "ratatui",
+ "static_cell",
+]
+
+[[package]]
+name = "matrix-rain-esp32-2432s028r"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "defmt 1.0.1",
+ "embedded-graphics",
+ "embedded-hal 1.0.0",
+ "embedded-hal-bus",
+ "esp-alloc",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-println",
+ "matrix-rain-core",
+ "mipidsi",
  "static_cell",
 ]
 
@@ -2085,6 +2115,17 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3bf829a2d51ab4a5ddf1352d8470c140cadc8301b2ae1789db023f01cedd6ba"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]

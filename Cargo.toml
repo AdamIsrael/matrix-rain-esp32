@@ -1,64 +1,20 @@
-[package]
-edition      = "2024"
-name         = "matrix-rain-esp32"
-rust-version = "1.88"
-version      = "0.1.0"
+[workspace]
+resolver = "3"
+members = [
+    "crates/matrix-rain-core",
+    "crates/matrix-rain-esp32-c6-lcd-1_47",
+    "crates/matrix-rain-esp32-2432s028r",
+]
 
-[[bin]]
-name = "matrix-rain-esp32"
-path = "./src/bin/main.rs"
-
-[dependencies]
-esp-hal = { version = "~1.1.0", features = ["defmt", "esp32c6", "unstable"] }
-
-
-defmt                  = "1.0.1"
-esp-bootloader-esp-idf = { version = "0.5.0", features = ["defmt", "esp32c6"] }
-
-critical-section = "1.2.0"
-esp-alloc        = { version = "0.10.0", features = ["defmt"] }
-esp-println      = { version = "0.17.0", features = ["defmt-espflash", "esp32c6"] }
-
-# Display stack (cmz.5 wires these into src/display.rs)
-embedded-hal      = "1.0.0"
-embedded-hal-bus  = "0.3.0"
-mipidsi           = "0.10.0"
-embedded-graphics = "0.8.2"
-# mipidsi::interface::SpiInterface needs a caller-owned &'static mut [u8] for
-# pixel batching; static_cell gives us one without unsafe.
-static_cell       = "2.1.1"
-
-# ratatui stack (cmz.1 audit; cmz.10/11/12 wire into src/app.rs).
-# Every feature here is chosen for the no_std + alloc build:
-# - ratatui: default features pull in `crossterm` + `layout-cache`, both of
-#   which require std. Disabling defaults strips them. `underline-color` is
-#   no_std-clean and matches mousefood's surface.
-# - matrix-rain: default feature is `binary`, which drags in clap + anyhow +
-#   signal-hook (all std). Defaults off → library-only.
-# - mousefood: `fonts` brings embedded-graphics-unicodefonts so ratatui's
-#   character rendering has glyphs; `framebuffer` enables the EmbeddedBackend.
-ratatui     = { version = "0.30", default-features = false, features = ["underline-color"] }
-# matrix-rain 0.3 adds no_std support and bumps to ratatui 0.30. The 0.2
-# series pinned ratatui ~0.26, which transitively forced std via
-# itertools 0.12 → either/use_std.
-matrix-rain = { version = "0.3", default-features = false }
-# `framebuffer` deliberately OFF: it allocates width × height × sizeof(C)
-# on the heap (172 × 320 × 2 ≈ 110 KiB for Rgb565), which won't fit in the
-# 64 KiB heap §9 budgets and overflows the C6's reclaimed-DRAM2 region.
-# Without it, mousefood writes cells straight to the display — spec §7.3
-# Option A (direct draw). Re-enable only after the heap moves or the panel
-# shrinks.
-mousefood   = { version = "0.5", default-features = false, features = ["fonts"] }
-
-
-# For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
+# Profiles must live at the workspace root; cargo ignores any profile settings
+# in member Cargo.toml files. The values below match the original single-crate
+# layout (debug build optimised so it fits on chip; release with full LTO and
+# debug info for useful defmt panic traces).
 [profile.dev]
-# The default debug profile is too slow and too big for resource-constrained devices.
-# Always build with some optimizations enabled.
 opt-level = "s"
 
 [profile.release]
-codegen-units = 1     # LLVM can perform better optimizations using a single thread
-debug         = 2     # prefer slower builds but better debugging experience
+codegen-units = 1
+debug         = 2
 lto           = 'fat'
 opt-level     = 's'

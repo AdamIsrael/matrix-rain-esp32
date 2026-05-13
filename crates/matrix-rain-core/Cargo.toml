@@ -1,0 +1,19 @@
+[package]
+name         = "matrix-rain-core"
+edition      = "2024"
+rust-version = "1.88"
+version      = "0.1.0"
+description  = "Chip-agnostic render loop wrapping matrix-rain on a mousefood-backed ratatui Terminal."
+
+# This library is no_std + alloc. It must not pull in any esp-hal / esp-alloc
+# code paths so it can be reused unchanged across ESP32 variants. The board
+# crate supplies the heap allocator, the panic + alloc-error handlers, and
+# the Clock + heap-stats hooks the loop calls into.
+
+[dependencies]
+defmt             = "1.0.1"
+embedded-graphics = "0.8.2"
+
+ratatui     = { version = "0.30", default-features = false, features = ["underline-color"] }
+matrix-rain = { version = "0.3", default-features = false }
+mousefood   = { version = "0.5", default-features = false, features = ["fonts"] }
