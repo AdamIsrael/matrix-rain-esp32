@@ -12,7 +12,26 @@ use defmt::{error, info};
 use esp_hal::clock::CpuClock;
 use esp_hal::main;
 use esp_println as _;
-use matrix_rain_esp32::{app, board::DisplayPeripherals, display};
+use matrix_rain_core::Clock;
+use matrix_rain_esp32::{board::DisplayPeripherals, display};
+
+/// Board-side implementation of `matrix_rain_core::Clock` over `esp_hal`'s
+/// monotonic `Instant`. Microsecond resolution; never decreases; 64-bit so
+/// no wraparound concern for any realistic runtime.
+struct EspClock;
+
+impl Clock for EspClock {
+    fn now_us(&self) -> u64 {
+        esp_hal::time::Instant::now().duration_since_epoch().as_micros()
+    }
+}
+
+/// Heap-stats hook passed into the core render loop. Returns `(free, used)`
+/// in bytes from `esp-alloc`'s global heap. The loop logs this once at boot
+/// and every 30 s thereafter for soak validation.
+fn heap_stats() -> (usize, usize) {
+    (esp_alloc::HEAP.free(), esp_alloc::HEAP.used())
+}
 
 /// Panic handler. Stays free of dynamic formatting (spec §10) — only location
 /// is extracted, never the panic message — so an allocation-driven panic
@@ -78,8 +97,8 @@ fn main() -> ! {
     info!("boot: watchdogs disabled by esp_hal::init; brownout detector enabled");
 
     // Bring the ST7789 up via display::init, then hand the live draw target
-    // off to app::run, which owns the ratatui Terminal + mousefood backend
-    // + render loop. main never sees them.
+    // off to matrix_rain_core::run, which owns the ratatui Terminal +
+    // mousefood backend + render loop. main never sees them again.
     let pins = DisplayPeripherals::take(peripherals);
     let display = match display::init(pins) {
         Ok((d, _size)) => d,
@@ -89,7 +108,7 @@ fn main() -> ! {
         }
     };
 
-    app::run(display);
+    matrix_rain_core::run(display, EspClock, Some(heap_stats));
 }
 
 /// Fatal-error halt. Spec §11 calls for an onboard-LED blink here so the
