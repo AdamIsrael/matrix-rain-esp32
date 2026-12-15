@@ -183,6 +183,10 @@ Steady-state numbers, for reference:
 
 **Panel stays dark, no `display:` log line after `running mipidsi ... init`** — usually DC or CS miswired (spec §6 step 10). Both supported boards have fixed wiring on the PCB, so this shouldn't happen unless `board.rs` was edited. Recheck pin assignments against the board's schematic.
 
+**CYD boot-loops with `rst:0x10 (RTCWDT_RTC_RESET)` every ~9 s and no app log lines at all** — the app never reaches `main`. Known cause: `xtensa-lx-rt` older than 0.24 built with esp rustc ≥ 1.99 emits a truncated `Reset` routine (esp-hal PR #6497). The workspace pins esp-hal 1.3 / xtensa-lx-rt 0.24, which fixes it; if you see this, check `Cargo.lock` hasn't been downgraded. Xtensa-only; the C6 is unaffected.
+
+**`E (…) boot: Image contains multiple DROM segments. Only the last one will be mapped.`** on the CYD — harmless. esp-hal's `.rodata_merge` alignment padding ends up `NOBITS` under GNU ld, so espflash emits the app descriptor and `.rodata` as two segments, but both map to the same flash page and the app runs normally.
+
 **Boot loops with `boot: reset reason = SysBrownOut`** — under-voltage. Try a different USB cable or a powered hub. Some USB-C cables are charge-only and don't carry data, and some hosts can't supply enough current for the backlight.
 
 **`Permission denied` opening serial port (Linux)** — add your user to the `dialout` group and log out / log back in (a new shell isn't enough). See [Serial port access](#serial-port-access-linux) for the Fedora Atomic quirk.

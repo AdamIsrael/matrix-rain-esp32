@@ -1,7 +1,7 @@
 [package]
 name         = "matrix-rain-core"
 edition      = "2024"
-rust-version = "1.88"
+rust-version = "1.100"
 version      = "0.1.0"
 description  = "Chip-agnostic render loop wrapping matrix-rain on a mousefood-backed ratatui Terminal."
 
@@ -11,7 +11,7 @@ description  = "Chip-agnostic render loop wrapping matrix-rain on a mousefood-ba
 # the Clock + heap-stats hooks the loop calls into.
 
 [dependencies]
-defmt             = "1.0.1"
+defmt             = "1.1"
 embedded-graphics = "0.8.2"
 
 ratatui     = { version = "0.30", default-features = false, features = ["underline-color"] }
