@@ -5,6 +5,12 @@ members = [
     "crates/matrix-rain-esp32-c6-lcd-1_47",
     "crates/matrix-rain-esp32-2432s028r",
 ]
+# A bare `cargo build` at the root only builds the chip-agnostic core (for the
+# host). The board crates can't share one cargo invocation: they target
+# different triples, and cargo would unify their esp-hal chip features
+# (esp32 + esp32c6), which esp-metadata-generated rejects with E0428
+# "defined multiple times" errors. Build boards from inside their crate dir.
+default-members = ["crates/matrix-rain-core"]
 
 # Profiles must live at the workspace root; cargo ignores any profile settings
 # in member Cargo.toml files. The values below match the original single-crate

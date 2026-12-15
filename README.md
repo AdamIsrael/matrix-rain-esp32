@@ -103,7 +103,7 @@ sudo usermod -aG dialout $USER
 
 ## Build, flash, run
 
-Each board crate has its own `.cargo/config.toml` setting target + espflash runner. **You have to `cd` into the board crate's directory** for cargo to pick that config up — invoking `cargo build` from the workspace root would build for the host instead.
+Each board crate has its own `.cargo/config.toml` setting target + espflash runner. **You have to `cd` into the board crate's directory** for cargo to pick that config up — invoking `cargo build` from the workspace root only builds the chip-agnostic `matrix-rain-core` crate for the host (see Troubleshooting).
 
 ```bash
 # Waveshare C6 board
@@ -169,7 +169,7 @@ Steady-state numbers, for reference:
 
 **`espflash::chip_mismatch`** — the chip espflash detected doesn't match `--chip ...` in the board's `.cargo/config.toml`. You're either inside the wrong board's crate, or you have a different ESP32 variant plugged in. Unplug the other board and retry.
 
-**`cargo build` from the workspace root tries to build for the host (mac/linux/etc.) and fails on `riscv` or xtensa-specific symbols** — `.cargo/config.toml` lives per-board, not at the workspace root. `cd crates/<board>` before running cargo.
+**`cargo build` from the workspace root only builds `matrix-rain-core`** — by design: `default-members` limits root builds to the chip-agnostic core, compiled for the host as a quick sanity check. `.cargo/config.toml` (target, `build-std`, runner) lives per-board, so `cd crates/<board>` to build or flash a board. Don't use `cargo build --workspace` or `-p <board>` from the root: it builds for the host, and building both boards at once unifies their `esp-hal` chip features, which fails in `esp-metadata-generated` with `error[E0428]: the name ... is defined multiple times`.
 
 **Linker error: `unknown argument '-nostartfiles'`** — that flag is Xtensa-`gcc`-specific. If you see it on a RISC-V build, check that you `cd`'d into the C6 crate (which doesn't set it). RISC-V's `rust-lld` rejects it; Xtensa's `gcc` requires it.
 
