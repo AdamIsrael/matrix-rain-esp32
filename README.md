@@ -38,14 +38,67 @@ The build uses the Espressif `esp` toolchain channel (pinned in `rust-toolchain.
 
 `[unstable] build-std = ["alloc", "core"]` in each board's `.cargo/config.toml` needs `rust-src`, which the `esp` channel includes. The `#[alloc_error_handler]` attribute used in each board's `main.rs` is unstable, so stable rustc won't work even with `rustup component add rust-src`.
 
-```bash
-# One-time setup
-cargo install espup espflash
-espup install
-source ~/export-esp.sh   # in every shell that builds; sourcing in .zshrc/.bashrc is fine
+### Installing the toolchain
 
-# Per project (auto via rust-toolchain.toml)
-rustup show              # confirms "esp" channel is active in this directory
+Prerequisites: `rustup` (from [rustup.rs](https://rustup.rs)), plus the `libudev` development files, which `espflash` needs to build (it talks to the serial port).
+
+**Run these from outside the repo** (e.g. `cd ~`). `rust-toolchain.toml` pins `channel = "esp"`; until that toolchain exists, *every* `cargo` invocation inside the repo fails with `custom toolchain 'esp' ... is not installed` — including `cargo install`.
+
+```bash
+cd ~
+
+# 1. Install espup (toolchain installer) and espflash (flasher + serial monitor).
+#    Needs libudev headers — see the distro notes below if this fails on libudev.
+cargo install espup espflash --locked
+
+# 2. Install the Espressif toolchain: the `esp` rustc fork (Xtensa + RISC-V),
+#    rust-src, the Xtensa GCC linker, and LLVM/libclang. Writes ~/export-esp.sh.
+espup install
+
+# 3. Load the toolchain env (PATH to xtensa-esp-elf-gcc, LIBCLANG_PATH) now
+#    and in every future shell.
+. ~/export-esp.sh
+echo '[ -f ~/export-esp.sh ] && . ~/export-esp.sh' >> ~/.bashrc   # or ~/.zshrc
+```
+
+Getting the `libudev` headers:
+
+- **Debian/Ubuntu:** `sudo apt install libudev-dev pkg-config`
+- **Fedora (mutable):** `sudo dnf install systemd-devel pkgconf-pkg-config`
+- **Fedora Atomic (Silverblue, Bluefin, Aurora, …):** skip layering packages and use Homebrew's keg-only `systemd`, pointing `pkg-config` at it just for the install. Note `brew info systemd` lists two separate `export PKG_CONFIG_PATH=` lines — the second clobbers the first, so join them with `:`:
+
+  ```bash
+  brew install systemd   # often already present as a dependency
+  PKG_CONFIG_PATH=$(brew --prefix)/opt/systemd/lib/pkgconfig:$(brew --prefix)/opt/systemd/share/pkgconfig \
+    cargo install espup espflash --locked
+  ```
+
+### Verifying
+
+```bash
+cd path/to/matrix-rain-esp32
+rustup show active-toolchain     # should report "esp", overridden by rust-toolchain.toml
+espflash --version
+
+# Both boards should build without hardware attached
+(cd crates/matrix-rain-esp32-2432s028r && cargo build --release)
+(cd crates/matrix-rain-esp32-c6-lcd-1_47 && cargo build --release)
+```
+
+### Serial port access (Linux)
+
+Flashing needs read/write access to `/dev/ttyUSB*` / `/dev/ttyACM*`, which the `dialout` group grants:
+
+```bash
+sudo usermod -aG dialout $USER
+# log out and back in — a new shell isn't enough
+```
+
+On Fedora Atomic desktops, `dialout` is only defined in `/usr/lib/group`, so `usermod` can't find it. Copy the entry into `/etc/group` first:
+
+```bash
+grep -E '^dialout:' /usr/lib/group | sudo tee -a /etc/group
+sudo usermod -aG dialout $USER
 ```
 
 ## Build, flash, run
@@ -108,6 +161,12 @@ Steady-state numbers, for reference:
 
 ## Troubleshooting
 
+**`error: custom toolchain 'esp' specified in override file ... is not installed`** — `espup install` hasn't been run yet (or failed). Run the [install steps](#installing-the-toolchain) from outside the repo.
+
+**`failed to find tool "xtensa-esp32-elf-gcc"` / linker not found on the CYD build** — `~/export-esp.sh` isn't sourced in this shell. `. ~/export-esp.sh` and retry.
+
+**`cargo install espflash` fails in `libudev-sys` (`pkg-config` can't find `libudev`)** — the `libudev` dev files are missing or `PKG_CONFIG_PATH` doesn't point at them. See the distro notes under [Installing the toolchain](#installing-the-toolchain).
+
 **`espflash::chip_mismatch`** — the chip espflash detected doesn't match `--chip ...` in the board's `.cargo/config.toml`. You're either inside the wrong board's crate, or you have a different ESP32 variant plugged in. Unplug the other board and retry.
 
 **`cargo build` from the workspace root tries to build for the host (mac/linux/etc.) and fails on `riscv` or xtensa-specific symbols** — `.cargo/config.toml` lives per-board, not at the workspace root. `cd crates/<board>` before running cargo.
@@ -126,7 +185,7 @@ Steady-state numbers, for reference:
 
 **Boot loops with `boot: reset reason = SysBrownOut`** — under-voltage. Try a different USB cable or a powered hub. Some USB-C cables are charge-only and don't carry data, and some hosts can't supply enough current for the backlight.
 
-**`Permission denied` opening serial port (Linux)** — add your user to the `dialout` group and log out / log back in (a new shell isn't enough).
+**`Permission denied` opening serial port (Linux)** — add your user to the `dialout` group and log out / log back in (a new shell isn't enough). See [Serial port access](#serial-port-access-linux) for the Fedora Atomic quirk.
 
 **`Cannot find device` on flash** — hold the BOOT button while plugging in to force download mode, then re-run `cargo run --release`.
 
