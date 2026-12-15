@@ -1,37 +1,45 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository. `AGENTS.md` carries the same project guidance for other agents; keep the two in sync.
 
 ## Project
 
-ESP32 bare-metal Rust application that will render the `matrix-rain` ratatui widget on an SPI TFT display via the `mousefood` ratatui backend over `embedded-graphics`. The repo currently holds the generator-created skeleton — the actual display stack (board/display/app modules, mousefood + ratatui + matrix-rain integration) is unimplemented. See `docs/001-spec.md` for the full design; `AGENTS.md` says to use `bd` for task tracking.
+Bare-metal (`no_std`) Rust rendering of the `matrix-rain` ratatui widget on ESP32 dev boards with SPI TFT panels, via the `mousefood` ratatui backend over `embedded-graphics` and `mipidsi` panel drivers. It is a Cargo workspace:
+
+- `crates/matrix-rain-core/` — chip-agnostic library: the render loop (`app.rs`, `run(display, clock, heap_stats) -> !`), the `Clock` trait and the `HeapStatsFn` hook. Must not depend on `esp-hal`/`esp-alloc`.
+- `crates/matrix-rain-esp32-c6-lcd-1_47/` — Waveshare ESP32-C6-LCD-1.47 (RISC-V, `riscv32imac-unknown-none-elf`, 172×320 JD9853/ST7789).
+- `crates/matrix-rain-esp32-2432s028r/` — ESP32-2432S028R "CYD" (Xtensa, `xtensa-esp32-none-elf`, 320×240 ILI9341).
+
+Each board crate owns `src/bin/main.rs` (init, panic/OOM handlers, heap, hand-off to `matrix_rain_core::run`), `board.rs` (pinout, SPI config, panel geometry) and `display.rs` (SPI + `mipidsi` init). See `README.md` for user-facing setup and `docs/001-spec.md` for the full design. Use `bd` for task tracking (see below).
 
 ## Toolchain
 
-This crate targets `xtensa-esp32-none-elf`, which requires the Espressif Xtensa Rust fork (not stable Rust). `rust-toolchain.toml` pins `channel = "esp"`, so `espup install` must have been run and `~/export-esp.sh` sourced in the shell before any `cargo` invocation. `.cargo/config.toml` sets the target, runner, and `build-std = ["alloc", "core"]` — there is no host target by default, so `cargo build` is already a cross-compile.
+`rust-toolchain.toml` pins `channel = "esp"` (the Espressif Rust fork from `espup install`); one channel covers both the Xtensa and RISC-V targets. Stable won't work: the board crates use `#![feature(alloc_error_handler)]` and `build-std`. `~/export-esp.sh` must be sourced before building the Xtensa (CYD) crate — it puts `xtensa-esp-elf-gcc` on `PATH`. Install steps, including Fedora Atomic notes, are in `README.md`.
 
 ## Build / flash / run
 
-- `cargo build` — debug build. `[profile.dev]` already pins `opt-level = "s"` because the default debug profile is too large for the chip.
-- `cargo build --release` — release build (LTO fat, single codegen unit).
-- `cargo run` (or `cargo run --release`) — builds, flashes, and opens a defmt-formatted serial monitor via the configured runner: `espflash flash --monitor --chip esp32 --log-format defmt`. The runner already knows the chip; do not pass `--target` manually.
-- `cargo check` / `cargo clippy` — fast iteration without flashing. Clippy must pass with the in-tree `#![deny(...)]` lints (notably `clippy::mem_forget` and `clippy::large_stack_frames`); `.clippy.toml` raises `stack-size-threshold` to 1024.
-- `DEFMT_LOG` is preset to `info` in `.cargo/config.toml`; override per invocation (`DEFMT_LOG=debug cargo run`) to widen logging.
+Target, runner, `build-std = ["alloc", "core"]` and `DEFMT_LOG` live in each **board crate's** `.cargo/config.toml`, and cargo only reads it when invoked from inside that directory. So:
 
-There are no host-runnable unit tests in this crate (the lib is empty, `#![no_std]`). `cargo test` will try to cross-compile to xtensa and is not useful here. If host-side tests get added later, the spec proposes a `host` feature that swaps `mousefood` for `embedded-graphics-simulator`.
+- **From a board crate directory** (`cd crates/<board>`): `cargo build [--release]`, `cargo clippy --release`, `cargo run --release` (builds, flashes and opens the defmt monitor via `espflash flash --monitor --chip <chip> --log-format defmt`). Don't pass `--target`; the config sets it.
+- **From the workspace root**: `cargo build` / `cargo clippy` only cover `matrix-rain-core`, built for the host (`default-members` in the root `Cargo.toml`). Never use `--workspace` or `-p <board>` from the root: the boards target different triples, and building them together unifies `esp-hal`'s `esp32` + `esp32c6` chip features, which fails with E0428 errors in `esp-metadata-generated`.
+- Profiles live only in the root `Cargo.toml` (cargo ignores member profiles). `[profile.dev]` uses `opt-level = "s"` because unoptimized builds don't fit the chip; release is fat LTO with one codegen unit.
+- Clippy must pass with the `#![deny(...)]` lints in each `main.rs` (notably `clippy::mem_forget` and `clippy::large_stack_frames`); the root `.clippy.toml` sets `stack-size-threshold = 1024`.
+- `DEFMT_LOG` defaults to `info`; override per invocation (`DEFMT_LOG=debug cargo run --release`).
+- Quality gate for a change: root `cargo clippy`, plus `cargo clippy --release` and `cargo build --release` in each board crate the change touches (both, for changes to `matrix-rain-core`).
+
+There are no unit tests. `cargo test` inside a board crate cross-compiles and is useless; at the root it only touches the core crate, which has none. The spec proposes a `host` feature swapping in `embedded-graphics-simulator` if host-side tests get added.
 
 ## Architecture notes that aren't obvious from the code
 
-- **Heap is mandatory and order-sensitive.** `ratatui` and `matrix-rain` allocate, so `esp_alloc::heap_allocator!` must run before any code that allocates — including panic-formatting and any `ratatui` call. The current `main.rs` already initializes the heap immediately after `esp_hal::init`; preserve that ordering when adding modules.
-- **`#[main]` never returns.** `fn main() -> !` is required; do not refactor it to return a `Result`. The panic handler is hand-written (see `src/bin/main.rs`) rather than pulled from `esp-backtrace` — keep it minimal and avoid dynamic formatting in it (allocation inside the panic path can double-fault).
-- **`esp_bootloader_esp_idf::esp_app_desc!()` is required.** Removing it produces a binary the ESP-IDF second-stage bootloader rejects silently.
-- **`build.rs` doubles as a linker error-handler script.** Cargo invokes the same binary with `undefined-symbol <name>` arguments; the `linker_be_nice` branch prints hints for common missing-symbol failures (`_defmt_*`, `_stack_start`, `esp_rtos_*`, `malloc`/`free`, etc.). When adding link-time deps, check whether a new hint belongs there.
-- **Pinout, SPI config, and display dimensions belong in a single `board.rs`** per the spec, so swapping displays touches one file. Likewise, `display.rs` owns driver setup (with the >10 ms reset-low / >120 ms post-reset delays the panel needs), and `app.rs` owns the ratatui Terminal + render loop.
-- **Render loop timing**: target 20–30 FPS, compute the per-frame sleep as `target_period − render_time` (not a flat delay), and cap catch-up to 1–2 skipped `tick()`s after a slow frame. Watchdog feed must run at least once per frame and the timeout must exceed worst observed frame time.
-- **Frame buffer**: plain ESP32 SRAM (~320 KB) cannot hold a 240×320 RGB565 framebuffer (~150 KB) once stack/heap/.bss are accounted for. Direct-draw is the default; an in-RAM framebuffer is only realistic on WROVER/S3 with PSRAM, or on smaller panels.
+- **Heap is mandatory and order-sensitive.** `ratatui` and `matrix-rain` allocate, so `esp_alloc::heap_allocator!` runs right after `esp_hal::init` in each `main.rs`, before anything that allocates. Keep that order. Heap sizes are limited by the `#[esp_hal::ram(reclaimed)]` region: 64 KiB on the C6 (~73 KiB overflows `dram2_seg`), 96 KiB on the CYD.
+- **`fn main() -> !`** — never refactor it to return. The panic and `#[alloc_error_handler]` handlers are hand-written (no `esp-backtrace`); keep them minimal and avoid dynamic formatting (allocating in the panic path can double-fault).
+- **`esp_bootloader_esp_idf::esp_app_desc!()` is required** in each board's `main.rs`; without it the ESP-IDF second-stage bootloader silently rejects the image.
+- **`build.rs` doubles as a linker error-handler script**, Xtensa only. On `xtensa-*` it passes `--error-handling-script` so the linker calls back with `undefined-symbol <name>` and `linker_be_nice` prints hints (`_defmt_*`, `_stack_start`, `esp_rtos_*`, `malloc`/`free`, …). RISC-V links with `rust-lld`, which rejects that flag, so it's skipped there. Likewise only the CYD's `.cargo/config.toml` passes `-C link-arg=-nostartfiles` (needed by the Xtensa gcc wrapper, rejected by `rust-lld`).
+- **Board specifics stay in the board crate.** Pinout/SPI/geometry go in `board.rs` so swapping panels touches one file; panel init (reset timing, color inversion, rotation) goes in `display.rs`. The CYD's LCD reset is tied to EN, so it uses `mipidsi`'s `SoftReset` path.
+- **Render loop timing** (`matrix-rain-core/src/app.rs`): ~30 fps target; it waits `FRAME_PERIOD_US − render_time` rather than a flat delay, and after an over-budget frame it skips at most `MAX_CATCHUP_SKIPS` `tick()`s. `esp_hal::init` disables all watchdogs; if one is ever enabled, feed it at least once per frame with a timeout above the worst observed frame time.
+- **No framebuffer.** `mousefood`'s `framebuffer` feature stays off: it would allocate width×height×pixel (110+ KiB for either panel), which doesn't fit. Rendering is direct-draw over SPI; an in-RAM framebuffer is only realistic on PSRAM parts or small panels.
 
 
-<!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
 ## Beads Issue Tracker
 
 This project uses **bd (beads)** for issue tracking. Run `bd prime` to see full workflow context and commands.
